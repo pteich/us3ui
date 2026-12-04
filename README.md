@@ -29,7 +29,8 @@ Built with Go and [MyGo](https://github.com/egoist/mygo) (native, GPU-drawn UI, 
 - **Search Functionality**: Easily find objects with simple fulltext search
 - **Progress Tracking**: Visual progress bar for long-running operations
 - **Pagination**: Load objects in batches for improved performance
-- **Detailed Object Information**: View object name, size, and last modified date
+- **Object Metadata**: The pane below the file list shows the selected object's name, size, and last modified date, plus metadata from S3 `HeadObject` or the latest SFTP or FTP/FTPS listing.
+  Tag values appear when an S3-compatible server includes them in the HEAD response. On Amazon S3, the pane can show the tag count when permitted. Retrieving the tag values requires a separate `GetObjectTagging` request.
 - **Responsive UI**: Sortable, resizable columns for better visibility of object details
 - **Sync**: Copy files between any two saved connections (e.g. FTP to S3) without touching local disk
 - **Auto-updates**: Installed apps update themselves from signed GitHub releases

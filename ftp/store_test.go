@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/textproto"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -338,6 +339,56 @@ func TestStatObjectMapsKeyAndSize(t *testing.T) {
 	}
 	if info.Key != "logs/x.log" || info.Size != 2 {
 		t.Errorf("stat = %+v", info)
+	}
+}
+
+func TestStatObjectReportsPath(t *testing.T) {
+	s := newTestService(seededFS())
+	info, err := s.StatObject(context.Background(), "logs/x.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []storage.Field{{Name: "Path", Value: "/logs/x.log"}, {Name: "Type", Value: "File"}}
+	if !slices.Equal(info.Metadata, want) {
+		t.Errorf("metadata = %+v, want %+v", info.Metadata, want)
+	}
+}
+
+func TestListObjectsBatchIncludesMetadata(t *testing.T) {
+	s := newTestService(seededFS())
+	objects, err := s.ListObjectsBatch(context.Background(), "", "logs", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if o.Key == "logs/x.log" {
+			want := []storage.Field{{Name: "Path", Value: "/logs/x.log"}, {Name: "Type", Value: "File"}}
+			if !slices.Equal(o.Metadata, want) {
+				t.Errorf("metadata = %+v, want %+v", o.Metadata, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("logs/x.log missing from %+v", objects)
+}
+
+func TestStatFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		e    *ftpclient.Entry
+		kind string
+	}{
+		{"file", &ftpclient.Entry{Type: ftpclient.EntryTypeFile}, "File"},
+		{"folder", &ftpclient.Entry{Type: ftpclient.EntryTypeFolder}, "Directory"},
+		{"link", &ftpclient.Entry{Type: ftpclient.EntryTypeLink, Target: "b.txt"}, "Symbolic link → b.txt"},
+		{"link without a target", &ftpclient.Entry{Type: ftpclient.EntryTypeLink}, "Symbolic link"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := []storage.Field{{Name: "Path", Value: "/a.txt"}, {Name: "Type", Value: tc.kind}}
+			if got := statFields("/a.txt", tc.e); !slices.Equal(got, want) {
+				t.Errorf("statFields = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

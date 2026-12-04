@@ -77,13 +77,15 @@ type filesState struct {
 	tree    *dirTree
 	dir     string // selected directory, "" for all
 
-	outline  ui.OutlineState[string]
-	row      int
-	table    ui.ListState
-	sel      ui.Selection[string]
-	sort     ui.SortOrder
-	lastSort ui.SortOrder
-	lastTerm string
+	outline     ui.OutlineState[string]
+	row         int
+	table       ui.ListState
+	tableHandle ui.Handle
+	focusTable  bool
+	sel         ui.Selection[string]
+	sort        ui.SortOrder
+	lastSort    ui.SortOrder
+	lastTerm    string
 
 	xfer       xfer
 	xferCancel context.CancelFunc // cancels the running upload or download
@@ -97,6 +99,8 @@ type filesState struct {
 	linkGen    int
 	signing    bool
 	linksOpen  bool
+
+	details detailsState
 }
 
 func (f *filesState) init() {
@@ -109,7 +113,14 @@ func (f *filesState) init() {
 	f.table.Selection = &f.sel
 	f.table.Key = func(i int) any { return f.visible[i].Key }
 	f.table.Label = func(i int) string { return f.visible[i].Key }
+	f.table.CellMenu = func(m *ui.Menu, row, col int) {
+		if m.Item("Metadata").Checked(f.details.open).Chosen() {
+			f.details.open = !f.details.open
+			f.focusTable = true
+		}
+	}
 	f.outline.List.Selected = &f.row
+	f.details.height = detailsHeight
 }
 
 // refilter recomputes the rows shown from the search, directory and sort.
@@ -212,6 +223,7 @@ func (a *app) filesView(c *ui.Context) {
 					f.askDelete = true
 				}
 				ui.Spacer(c)
+				ui.Toggle(c, &f.details.open, "Metadata")
 				if ui.Button(c, "Change Connection").Disabled(f.xfer.active).Clicked() {
 					a.conn.open = true
 				}
@@ -258,9 +270,20 @@ func (a *app) filesView(c *ui.Context) {
 				}).Grow(1)
 			})
 		}, func() {
-			panel(ui.Column(c)).Padding(4).Grow(1).Children(func() {
-				a.objectTable(c)
-			})
+			changed := false
+			table := func() {
+				panel(ui.Column(c)).Padding(4).Grow(1).Children(func() {
+					changed = a.objectTable(c)
+				})
+			}
+			if f.details.open {
+				ui.SplitVertical(c, &f.details.height, table, func() { a.detailsPane(c) }).
+					SplitSecond().SplitReset(detailsHeight).
+					SplitLimits(ui.SplitLimits{FirstMin: 150, SecondMin: 90, SecondMax: 440}).Fill()
+			} else {
+				table()
+			}
+			a.followDetails(changed)
 		}).Grow(1)
 
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -306,14 +329,16 @@ func (a *app) statusText() string {
 	return text
 }
 
-func (a *app) objectTable(c *ui.Context) {
+// objectTable builds the object table and reports whether the user changed
+// its choice or sort since the last frame.
+func (a *app) objectTable(c *ui.Context) bool {
 	f := &a.files
 	cols := []ui.TableColumn{
 		{Title: "Name", ID: "name", Sortable: true},
 		{Title: "Size", ID: "size", Width: 90, Align: ui.End, Sortable: true},
 		{Title: "Last Modified", ID: "modified", Width: 160, Sortable: true},
 	}
-	ui.Table(c, &f.table, cols, len(f.visible), func(row, col int) {
+	table := ui.Table(c, &f.table, cols, len(f.visible), func(row, col int) {
 		o := f.visible[row]
 		switch col {
 		case 0:
@@ -323,7 +348,16 @@ func (a *app) objectTable(c *ui.Context) {
 		case 2:
 			ui.Text(c, o.LastModified.Local().Format("2006-01-02 15:04:05")).SingleLine()
 		}
-	}).Grow(1)
+	}).Grow(1).Bind(&f.tableHandle)
+	if f.focusTable {
+		f.tableHandle.Focus(c)
+		f.focusTable = false
+	}
+	if table.Shortcut(ui.Cmd, ui.KeyI) { // as Finder's Get Info
+		f.details.open = !f.details.open
+		f.focusTable = true
+	}
+	return table.Changed()
 }
 
 // loadObjects starts listing under prefix from scratch.
@@ -339,6 +373,7 @@ func (a *app) loadObjects(prefix string) {
 	f.tree = newDirTree()
 	f.dir, f.row = "", 0
 	f.sel.Clear()
+	a.fetchDetails("")
 	f.outline.Open.Clear()
 	f.outline.Open.Add("")
 	f.more = false

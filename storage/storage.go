@@ -29,6 +29,17 @@ type ObjectInfo struct {
 	// leave it empty. DownloadToFile uses it to refuse transfers of objects
 	// that changed since they were listed.
 	ETag string
+
+	// Metadata contains the protocol's additional fields in display order.
+	// A listing leaves it nil if a stat is needed to fetch these fields.
+	Metadata []Field
+}
+
+// Field is one named metadata value of an object, rendered as the store
+// wants it shown.
+type Field struct {
+	Name  string
+	Value string
 }
 
 // BucketInfo describes one top-level container (an S3 bucket).

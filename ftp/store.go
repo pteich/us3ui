@@ -102,6 +102,7 @@ func walkDir(ctx context.Context, c ftpConn, dir, rel string, out *[]storage.Obj
 				Key:          key,
 				Size:         int64(e.Size),
 				LastModified: e.Time,
+				Metadata:     statFields(path.Join(dir, e.Name), e),
 			})
 		}
 	}
@@ -115,13 +116,34 @@ func (s *Service) StatObject(ctx context.Context, key string) (storage.ObjectInf
 		if err != nil {
 			return err
 		}
-		info = storage.ObjectInfo{Key: key, Size: int64(e.Size), LastModified: e.Time}
+		info = storage.ObjectInfo{
+			Key:          key,
+			Size:         int64(e.Size),
+			LastModified: e.Time,
+			Metadata:     statFields(s.path(key), e),
+		}
 		return nil
 	})
 	if err != nil {
 		return storage.ObjectInfo{}, err
 	}
 	return info, nil
+}
+
+// statFields names the path and the kind of entry the server reported; its
+// size and modification time are the rest of what an FTP entry holds.
+func statFields(p string, e *ftpclient.Entry) []storage.Field {
+	kind := "File"
+	switch e.Type {
+	case ftpclient.EntryTypeFolder:
+		kind = "Directory"
+	case ftpclient.EntryTypeLink:
+		kind = "Symbolic link"
+		if e.Target != "" {
+			kind += " → " + e.Target
+		}
+	}
+	return []storage.Field{{Name: "Path", Value: p}, {Name: "Type", Value: kind}}
 }
 
 // UploadObjectReader writes r to the object, creating parent directories on

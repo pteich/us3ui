@@ -16,6 +16,10 @@ import (
 // thread: by the view, and by callbacks run there (app.post for goroutines).
 type app struct {
 	win *mygo.Window
+	// post runs fn on the main thread and draws a new frame: the window's
+	// Update, so it is safe from any goroutine.
+	post func(fn func())
+
 	cfg *config.Config
 
 	// svc is the current connection; linker is nil when the connection's
@@ -62,17 +66,18 @@ func Run(cfg *config.Config) {
 			MinHeight: 400,
 			Content:   ui.View(a.view),
 		})
+		a.post = a.win.Update
 		a.win.OnFileDrop(func(e *mygo.FileDropEvent) { a.uploadFiles(e.Paths) })
-		a.win.OnClosed(a.files.stopTransfer)
+		a.win.OnClosed(func() {
+			a.files.stopTransfer()
+			a.fetchDetails("")
+		})
 		a.conn.open = true // shown on startup, as before
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
-
-// post runs fn on the main thread and draws a new frame; safe from any goroutine.
-func (a *app) post(fn func()) { a.win.Update(fn) }
 
 // alert shows a message dialog. Main thread only.
 func (a *app) alert(title, msg string) {

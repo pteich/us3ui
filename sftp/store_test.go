@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
+
 	"github.com/pteich/us3ui/config"
 	"github.com/pteich/us3ui/storage"
 )
@@ -337,6 +339,102 @@ func TestStatObjectMapsKeyAndSize(t *testing.T) {
 	}
 	if info.Key != "logs/x.log" || info.Size != 2 {
 		t.Errorf("stat = %+v", info)
+	}
+}
+
+func TestStatObjectReportsPath(t *testing.T) {
+	s := newTestService(seededFS())
+	info, err := s.StatObject(context.Background(), "logs/x.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []storage.Field{
+		{Name: "Path", Value: "/logs/x.log"},
+		{Name: "Permissions", Value: "-rw-r--r-- (0644)"},
+	}
+	if !slices.Equal(info.Metadata, want) {
+		t.Errorf("metadata = %+v, want %+v", info.Metadata, want)
+	}
+}
+
+func TestListObjectsBatchIncludesMetadata(t *testing.T) {
+	s := newTestService(seededFS())
+	objects, err := s.ListObjectsBatch(context.Background(), "", "logs", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if o.Key == "logs/x.log" {
+			want := []storage.Field{
+				{Name: "Path", Value: "/logs/x.log"},
+				{Name: "Permissions", Value: "-rw-r--r-- (0644)"},
+			}
+			if !slices.Equal(o.Metadata, want) {
+				t.Errorf("metadata = %+v, want %+v", o.Metadata, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("logs/x.log missing from %+v", objects)
+}
+
+// ownedFI is a file whose Stat answer carries what a real server's does:
+// the owner, group and raw mode bits.
+type ownedFI struct {
+	memFI
+	uid, gid uint32
+}
+
+type incompleteFI struct{ memFI }
+
+func (incompleteFI) Sys() any { return &sftp.FileStat{} }
+
+func (f ownedFI) Sys() any {
+	return &sftp.FileStat{Size: uint64(f.size), Mode: 0o100644, UID: f.uid, GID: f.gid, Atime: 1_700_000_000, Mtime: uint32(f.mod.Unix())}
+}
+
+func TestStatFields(t *testing.T) {
+	mod := time.Unix(1_700_000_100, 0)
+	for _, tc := range []struct {
+		name string
+		info os.FileInfo
+		want []storage.Field
+	}{
+		{
+			name: "file without owner",
+			info: memFI{name: "a.log", size: 2, mode: 0o600, mod: mod},
+			want: []storage.Field{
+				{Name: "Path", Value: "/logs/a.log"},
+				{Name: "Permissions", Value: "-rw------- (0600)"},
+			},
+		},
+		{
+			name: "server omitted ownership and mode",
+			info: incompleteFI{memFI{name: "a.log", size: 2, mod: mod}},
+			want: []storage.Field{
+				{Name: "Path", Value: "/logs/a.log"},
+				{Name: "Permissions", Value: "Unknown"},
+				{Name: "Owner", Value: "Unknown"},
+				{Name: "Group", Value: "Unknown"},
+			},
+		},
+		{
+			name: "file with owner, group and access time",
+			info: ownedFI{memFI: memFI{name: "a.log", size: 2, mode: 0o644, mod: mod}, uid: 1000, gid: 100},
+			want: []storage.Field{
+				{Name: "Path", Value: "/logs/a.log"},
+				{Name: "Permissions", Value: "-rw-r--r-- (0644)"},
+				{Name: "Owner", Value: "uid 1000"},
+				{Name: "Group", Value: "gid 100"},
+				{Name: "Accessed", Value: time.Unix(1_700_000_000, 0).Format("2006-01-02 15:04:05")},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := statFields("/logs/a.log", tc.info); !slices.Equal(got, tc.want) {
+				t.Errorf("statFields = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

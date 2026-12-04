@@ -6,7 +6,10 @@ import (
 	"io"
 	"os"
 	"path"
+	"strconv"
 	"strings"
+
+	"github.com/pkg/sftp"
 
 	"github.com/pteich/us3ui/storage"
 )
@@ -76,6 +79,7 @@ func walkDir(ctx context.Context, c sftpConn, dir, rel string, out *[]storage.Ob
 				Key:          key,
 				Size:         e.Size(),
 				LastModified: e.ModTime(),
+				Metadata:     statFields(path.Join(dir, e.Name()), e),
 			})
 		}
 	}
@@ -92,11 +96,49 @@ func (s *Service) StatObject(ctx context.Context, key string) (storage.ObjectInf
 	if err != nil {
 		return storage.ObjectInfo{}, err
 	}
-	info, err := c.Stat(s.path(key))
+	p := s.path(key)
+	info, err := c.Stat(p)
 	if err != nil {
 		return storage.ObjectInfo{}, s.failIfDead(c, err)
 	}
-	return storage.ObjectInfo{Key: key, Size: info.Size(), LastModified: info.ModTime()}, nil
+	return storage.ObjectInfo{
+		Key:          key,
+		Size:         info.Size(),
+		LastModified: info.ModTime(),
+		Metadata:     statFields(p, info),
+	}, nil
+}
+
+// statFields lists the additional attributes from stat or a directory entry.
+func statFields(p string, info os.FileInfo) []storage.Field {
+	mode := info.Mode()
+	fs, ok := info.Sys().(*sftp.FileStat)
+	// The client discards presence flags. An all-zero pair or a raw zero
+	// mode may represent attributes the server did not send.
+	permissions := "Unknown"
+	switch {
+	case !ok:
+		permissions = fmt.Sprintf("%s (%04o)", mode, mode.Perm())
+	case fs.Mode != 0:
+		permissions = fmt.Sprintf("%s (%04o)", mode, fs.Mode&0o7777)
+	}
+	fields := []storage.Field{
+		{Name: "Path", Value: p},
+		{Name: "Permissions", Value: permissions},
+	}
+	if !ok {
+		return fields
+	}
+	owner, group := "Unknown", "Unknown"
+	if fs.UID != 0 || fs.GID != 0 {
+		owner = "uid " + strconv.FormatUint(uint64(fs.UID), 10)
+		group = "gid " + strconv.FormatUint(uint64(fs.GID), 10)
+	}
+	fields = append(fields, storage.Field{Name: "Owner", Value: owner}, storage.Field{Name: "Group", Value: group})
+	if fs.Atime > 0 {
+		fields = append(fields, storage.Field{Name: "Accessed", Value: fs.AccessTime().Local().Format("2006-01-02 15:04:05")})
+	}
+	return fields
 }
 
 // UploadObjectReader writes r to the object, creating parent directories on

@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -126,7 +130,36 @@ func (s *Service) StatObject(ctx context.Context, objectName string) (storage.Ob
 	if err != nil {
 		return storage.ObjectInfo{}, err
 	}
-	return objectInfo(info), nil
+	out := objectInfo(info)
+	out.Metadata = statFields(s.bucketName, info)
+	return out, nil
+}
+
+// statFields lists what StatObject knows about an object beyond the fields
+// of ObjectInfo, in the order to show them: where it lives, its version, the
+// metadata the server keeps with it and any tag details from HEAD.
+func statFields(bucket string, o minio.ObjectInfo) []storage.Field {
+	out := []storage.Field{{Name: "S3 URI", Value: "s3://" + bucket + "/" + o.Key}}
+	if o.VersionID != "" && o.VersionID != "null" {
+		out = append(out, storage.Field{Name: "Version ID", Value: o.VersionID})
+	}
+	if expires := o.Headers.Get("Expires"); expires != "" {
+		out = append(out, storage.Field{Name: "Expires", Value: expires})
+	}
+	for _, k := range slices.Sorted(maps.Keys(o.Metadata)) {
+		switch k {
+		case "Content-Type", "Expires", "X-Amz-Tagging-Count":
+			continue
+		}
+		out = append(out, storage.Field{Name: k, Value: strings.Join(o.Metadata[k], ", ")})
+	}
+	for _, k := range slices.Sorted(maps.Keys(o.UserTags)) {
+		out = append(out, storage.Field{Name: "Tag: " + k, Value: o.UserTags[k]})
+	}
+	if len(o.UserTags) == 0 && o.UserTagCount > 0 {
+		out = append(out, storage.Field{Name: "Tag count", Value: strconv.Itoa(o.UserTagCount)})
+	}
+	return out
 }
 
 // objectInfo maps a MinIO object to the protocol-agnostic type.
